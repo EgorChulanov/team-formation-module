@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Состав команды</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">К содержимому</a>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>Состав команды</div>
+    <nav aria-label="Разделы">
+      <button type="button" id="nav-compare" class="nav-item" aria-current="page"><span class="icon compare-icon" aria-hidden="true"></span>Сравнение</button>
+      <button type="button" id="nav-people" class="nav-item"><span class="icon people-icon" aria-hidden="true"></span>Участники <span id="nav-count" class="nav-count"></span></button>
+    </nav>
+    <div class="storage"><i aria-hidden="true"></i><span id="storage-status">Локальное хранение</span></div>
+  </aside>
+  <main id="main" tabindex="-1">
+    <p id="notice" role="status" class="notice" hidden></p>
+    <section id="compare-view" aria-labelledby="compare-title">
+      <header class="page-head"><div><p class="eyebrow">Проектная команда</p><h1 id="compare-title">Сравнение составов</h1></div><div class="head-actions"><button class="btn" id="stage-edit" type="button">Настроить этап</button><button class="btn primary" id="suggest" type="button">Подобрать составы</button></div></header>
+      <section class="stage" aria-labelledby="stage-title"><div><p class="eyebrow">Этап проекта</p><h2 id="stage-title">Загрузка…</h2></div><div id="stage-facts"></div></section>
+      <div id="variants" class="variants" aria-live="off"></div>
+    </section>
+    <section id="people-view" aria-labelledby="people-title" hidden>
+      <header class="page-head"><div><p class="eyebrow">Проектная команда</p><h1 id="people-title">Участники</h1></div><button class="btn primary" type="button" id="add-person">Добавить участника</button></header>
+      <p class="intro">В профиле сохраняются роли, которые человек готов взять, его навыки и результат определения социотипа.</p>
+      <div class="people" id="people"></div>
+    </section>
+  </main>
+</div>
+<dialog id="editor" aria-labelledby="dialog-title"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="close" type="button" id="dialog-close" aria-label="Закрыть">×</button></div><div id="dialog-body"></div></dialog>
+<noscript>Для редактирования профилей и сравнения составов включите JavaScript в браузере.</noscript>
+</body>
+</html>
