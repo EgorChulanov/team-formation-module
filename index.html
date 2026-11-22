@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Программный модуль формирования проектных команд на основе комплексной оценки (методики Р. Белбина и деловой соционики)</title>
+  <link rel="icon" href="assets/team-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
@@ -12,13 +13,13 @@
 <a class="skip" href="#main">К содержимому</a>
 <header class="topbar">
   <div class="top-inner">
-    <a href="#compare" class="brand">Проектные команды</a>
+    <a href="#compare" class="brand"><img src="assets/team-mark.svg" width="36" height="36" alt=""><span>Проектные команды</span></a>
     <nav aria-label="Рабочее пространство">
       <button type="button" class="nav-item" id="nav-compare" aria-current="page">Формирование команды</button>
       <button type="button" class="nav-item" id="nav-people">Участники <span class="nav-count" id="nav-count"></span></button>
       <button type="button" class="nav-item" id="nav-projects">Проекты</button>
     </nav>
-    <button type="button" id="model-settings" class="model-button">Настройки модели</button>
+    <button type="button" id="model-settings" class="model-button" aria-label="Настройки модели"><i aria-hidden="true"></i><span class="model-full">Настройки модели</span><span class="model-short" aria-hidden="true">Модели</span></button>
   </div>
 </header>
 <main id="main" tabindex="-1">
@@ -26,16 +27,24 @@
   <section data-view="compare" id="compare-view" aria-labelledby="compare-title">
     <header class="page-head">
       <div><h1 id="compare-title">Формирование проектной команды</h1>
-      <p>Сопоставьте поведенческие роли участников по методике Р. Белбина и особенности их совместной работы по деловой соционике.</p></div>
+        <p>Сравните составы по командным ролям Р. Белбина, профессиональным навыкам и социотипам участников.</p>
+      </div>
+      <button type="button" class="btn primary" id="suggest">Подобрать составы</button>
     </header>
     <section class="stage" aria-labelledby="stage-title">
-      <div><p class="stage-label">Этап проекта <span id="demo-label" hidden>Учебный пример</span></p><h2 id="stage-title">Загрузка…</h2><p id="stage-facts"></p></div>
-      <div class="stage-actions"><button type="button" class="btn" id="stage-edit">Условия этапа</button><button type="button" class="btn primary" id="suggest">Подобрать составы</button></div>
+      <div class="stage-info">
+        <div class="stage-kicker"><span class="signal" aria-hidden="true"></span>Этап проекта <span id="demo-label" hidden>Учебный пример</span></div>
+        <h2 id="stage-title">Загрузка…</h2><div id="stage-facts"></div>
+        <button class="stage-edit" type="button" id="stage-edit">Условия этапа <span aria-hidden="true">↗</span></button>
+      </div>
+      <div class="stage-map"><div class="map-content" id="stage-graph"></div></div>
     </section>
-    <nav class="comparison-nav" aria-label="Основание оценки" id="detail-tabs">
-      <button type="button" data-detail="roles" aria-pressed="true">Командные роли по Р. Белбину</button>
-      <button type="button" data-detail="pairs" aria-pressed="false">Деловая соционика</button>
-      <button type="button" data-detail="ai" aria-pressed="false">Вопросы для обсуждения</button>
+    <nav class="comparison-nav" aria-label="Основание оценки">
+      <div class="segmented" id="detail-tabs">
+        <button type="button" data-detail="roles" aria-pressed="true">Командные роли по Р. Белбину</button>
+        <button type="button" data-detail="pairs" aria-pressed="false">Деловая соционика</button>
+        <button type="button" data-detail="ai" aria-pressed="false">Вопросы для обсуждения</button>
+      </div>
     </nav>
     <div id="variants" aria-busy="true"></div>
   </section>

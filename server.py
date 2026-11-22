@@ -17,10 +17,11 @@ import neural
 import selection
 from language_model import LocalDiscussion, discussion_facts
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 APP_ID = "team-roles-socionics"
 ROOT = Path(__file__).resolve().parent
 STATIC_FILES = {
+    "/assets/team-mark.svg": ("assets/team-mark.svg", "image/svg+xml"),
     "/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
 }

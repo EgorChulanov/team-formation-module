@@ -351,6 +351,15 @@ function personEditor(id) {
   });
   openEditor(current?'Профиль участника':'Новый участник',form);
 }
+function avatar(person, small=false) {
+  const el=node('span',null,'avatar'+(small?' small':''));
+  const letters=person.name.trim().split(/\s+/).slice(0,2).map(n=>Array.from(n)[0]).join('').toLocaleUpperCase('ru');
+  el.textContent=letters||'?';
+  const color=Array.from(person.id).reduce((v,c)=>v+c.codePointAt(0),0)%6;
+  el.dataset.color=String(color);
+  el.setAttribute('aria-hidden','true');
+  return el;
+}
 function renderPeople() {
   const container=byId('people'); container.replaceChildren();
   byId('nav-count').textContent=workspace.people.length;
@@ -360,7 +369,7 @@ function renderPeople() {
     const meta=node('div',null,'person-meta');
     const status=p.available===true?'Доступен':p.available===false?'Недоступен':'Доступность уточняется';
     meta.append(node('h3',p.name),node('span',status,'person-status'+(p.available===true?' available':'')));
-    head.append(meta,btn('Изменить',()=>personEditor(p.id),'link'));
+    head.append(avatar(p),meta,btn('Изменить',()=>personEditor(p.id),'link'));
     card.append(head);
     const chips=node('div',null,'chips');
     for(const role of p.roles)chips.append(node('span',roleNames.get(role)||role,'chip'));
@@ -595,12 +604,18 @@ function insightSection(i) {
   if(report.model)details.append(paragraph('Модель ранжирования: '+report.model+'.','text-note'));
   section.append(details,btn('Повторить разбор',()=>{explanations.delete(i);section.replaceWith(insightSection(i));},'link'));return section;
 }
+function editComposition(index) {
+  const name = workspace.variants[index].name;
+  const edit = btn('Изменить', () => variantEditor(index), 'link');
+  edit.setAttribute('aria-label', 'Изменить состав «' + name + '»');
+  return edit;
+}
+
 function compositionHeading(index) {
   const variant = workspace.variants[index];
   const wrapper = node('div', null, 'composition-heading');
-  const edit = btn('Изменить', () => variantEditor(index), 'link');
-  edit.setAttribute('aria-label', 'Изменить состав «' + variant.name + '»');
-  wrapper.append(node('strong', variant.name), edit);
+  wrapper.append(node('strong', variant.name));
+  if (detailView === 'pairs') wrapper.append(editComposition(index));
   return wrapper;
 }
 
@@ -716,6 +731,53 @@ function teamCommunication(results) {
   return table;
 }
 
+function peopleStack(ids) {
+  const row=node('div',null,'avatar-stack');
+  for(const id of ids.slice(0,4)) {
+    const p=workspace.people.find(person=>person.id===id); if(p)row.append(avatar(p,true));
+  }
+  if(ids.length>4)row.append(node('span','+'+(ids.length-4),'stack-more'));
+  return row;
+}
+
+function coverageMetric(label, covered, total) {
+  const metric = node('div', null, 'metric');
+  const numbers = node('div', null, 'metric-numbers');
+  const track = node('div', null, 'track');
+  track.setAttribute('aria-hidden', 'true');
+  if (total) {
+    numbers.append(node('strong', String(covered)), node('span', 'из ' + total));
+    const fill = node('i');
+    fill.style.width = (100 * covered / total) + '%';
+    track.append(fill);
+  } else {
+    numbers.append(node('span', 'Не заданы'));
+  }
+  metric.append(node('small', label), numbers, track);
+  return metric;
+}
+
+function compositionCards(results) {
+  const group = node('div', null, 'variants');
+  results.forEach((data, index) => {
+    const variant = workspace.variants[index];
+    const card = node('article', null, 'card');
+    const header = node('header', null, 'variant-head');
+    const title = node('div', null, 'split');
+    title.append(node('h2', variant.name), editComposition(index));
+    const roster = node('div', null, 'roster-line');
+    roster.append(peopleStack(variant.members), paragraph(formatPeople(variant.members) || 'Участники не выбраны', 'names'));
+    header.append(title, roster);
+    const skills = Object.values(data.skills.assignments);
+    const metrics = node('div', null, 'metrics');
+    metrics.append(coverageMetric('Командные роли', data.coverage.covered, data.coverage.total),
+      coverageMetric('Навыки этапа', skills.filter(people => people.length).length, skills.length));
+    card.append(header, metrics);
+    group.append(card);
+  });
+  return group;
+}
+
 function memberPanels(results, variantContent) {
   const panels = node('div', null, 'variant-panels');
   results.forEach((data, index) => {
@@ -748,7 +810,7 @@ function renderCards() {
   variants.setAttribute('aria-busy', 'false');
   const results = loaded.map(item => item.data);
   if (detailView === 'roles') {
-    variants.replaceChildren(rolesWorksheet(results), paragraph('При распределении ролей и навыков учитываются участники, подтвердившие доступность на текущем этапе.', 'table-note'));
+    variants.replaceChildren(compositionCards(results), rolesWorksheet(results), paragraph('При распределении ролей и навыков учитываются участники, подтвердившие доступность на текущем этапе.', 'table-note'));
   } else if (detailView === 'pairs') {
     variants.replaceChildren(teamCommunication(results),
       paragraph('Учтены все участники выбранного состава. Соционическое описание служит основанием для обсуждения распределения задач и порядка согласования решений.', 'table-note'),
@@ -758,14 +820,33 @@ function renderCards() {
   }
 }
 
+function stageMap() {
+  const graph=byId('stage-graph');graph.replaceChildren();
+  const available=workspace.people.filter(p=>p.available===true);
+  const shown=available.slice(0,3);
+  const orb=node('div',null,'orbital-field');orb.setAttribute('aria-hidden','true');
+  for(let n=0;n<3;n++)orb.append(node('i'));
+  graph.append(orb);
+  const slots=shown.length===1?[1]:shown.length===2?[0,2]:[0,1,2];
+  shown.forEach((p,i)=>{
+    const n=btn('',()=>personEditor(p.id),'map-node spot-'+slots[i]);n.setAttribute('aria-label','Открыть профиль: '+p.name);
+    n.append(avatar(p),node('span',p.name,'map-name'));graph.append(n);
+  });
+  const caption = available.length ? 'Доступны: ' + available.length : 'Доступных пока нет';
+  graph.append(node('p', caption, 'map-caption'));
+}
+
 async function refresh() {
   const version = ++revision;
   explanations.clear();
   analyses.clear();
   byId('stage-title').textContent = workspace.stage;
   byId('demo-label').hidden = !workspace.example;
-  byId('stage-facts').textContent = 'Требуемых ролей: ' + workspace.required_roles.length +
-    '. Обязательных навыков: ' + workspace.required_skills.length + '.';
+  byId('stage-facts').replaceChildren(
+    node('span', 'Требуемых ролей: ' + workspace.required_roles.length),
+    node('span', 'Навыков: ' + workspace.required_skills.length)
+  );
+  stageMap();
   renderCards();
   await Promise.all(workspace.variants.map(async (_, index) => {
     let result;
