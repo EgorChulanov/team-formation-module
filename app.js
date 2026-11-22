@@ -104,17 +104,18 @@ const formatPeople = (ids) => ids.map(personName).join(', ');
 const splitSkills = (value) => Array.from(new Set(value.split(',').map(x => x.trim()).filter(Boolean)));
 function demo() {
   return {
-    schema:1, example:true, stage:'Разработка прототипа', required_roles:['plant','monitor','implementer'], required_skills:['Прототипирование'],
+    schema:1, example:true, stage:'Разработка прототипа', required_roles:['plant','monitor','implementer','coordinator'], required_skills:['Прототипирование'],
     people:[
       {id:'olga',name:'Ольга',roles:['plant'],type:'ILE',skills:['Интервью'],available:true},
       {id:'ivan',name:'Иван',roles:['implementer'],type:'SEI',skills:['Прототипирование'],available:true},
+      {id:'maria',name:'Мария',roles:['coordinator'],type:'LSE',skills:['Планирование'],available:true},
       {id:'vera',name:'Вера',roles:['monitor'],type:'ESI',skills:['Прототипирование'],available:true}
     ].map(p=>({...p,roleSource:'Учебный пример',typeSource:'Учебный пример'})),
     projects:[
       {id:'prototype',name:'Лаборатория прототипа',required_roles:['plant','monitor','implementer'],required_skills:['Прототипирование'],members:['olga','vera'],capacity:4},
       {id:'research',name:'Исследование продукта',required_roles:['plant','monitor','resource'],required_skills:['Интервью'],members:['vera'],capacity:3}
     ],
-    variants:[{name:'Ольга и Иван',members:['olga','ivan']},{name:'Ольга и Вера',members:['olga','vera']}]
+    variants:[{name:'Состав А',members:['olga','ivan','maria']},{name:'Состав Б',members:['olga','vera','maria']}]
   };
 }
 function parseSaved(raw) {
@@ -154,7 +155,7 @@ function showView(key) {
     const tab=byId('nav-'+view);
     if(view===active) tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current');
   }
-  document.title=({compare:'Сравнение составов',people:'Участники',projects:'Поиск проекта'})[active]+' | Состав команды';
+  document.title = active === 'compare' ? 'Программный модуль формирования проектных команд на основе комплексной оценки (методики Р. Белбина и деловой соционики)' : (active === 'people' ? 'Участники' : 'Проекты для участника') + ' | Проектные команды';
   window.scrollTo(0,0);
 }
 function navigate(view) {
@@ -173,7 +174,7 @@ function stageEditor() {
     workspace.stage=title.input.value.trim(); workspace.required_roles=roles.values(); workspace.required_skills=splitSkills(skills.input.value);
     commit();
   });
-  openEditor('Настройка этапа',form);
+  openEditor('Условия этапа',form);
 }
 function suggestionEditor() {
   const form = node('form');
@@ -350,15 +351,6 @@ function personEditor(id) {
   });
   openEditor(current?'Профиль участника':'Новый участник',form);
 }
-function avatar(person, small=false) {
-  const el=node('span',null,'avatar'+(small?' small':''));
-  const letters=person.name.trim().split(/\s+/).slice(0,2).map(n=>Array.from(n)[0]).join('').toLocaleUpperCase('ru');
-  el.textContent=letters||'?';
-  const color=Array.from(person.id).reduce((v,c)=>v+c.codePointAt(0),0)%6;
-  el.dataset.color=String(color);
-  el.setAttribute('aria-hidden','true');
-  return el;
-}
 function renderPeople() {
   const container=byId('people'); container.replaceChildren();
   byId('nav-count').textContent=workspace.people.length;
@@ -368,7 +360,7 @@ function renderPeople() {
     const meta=node('div',null,'person-meta');
     const status=p.available===true?'Доступен':p.available===false?'Недоступен':'Доступность уточняется';
     meta.append(node('h3',p.name),node('span',status,'person-status'+(p.available===true?' available':'')));
-    head.append(avatar(p),meta,btn('Изменить',()=>personEditor(p.id),'link'));
+    head.append(meta,btn('Изменить',()=>personEditor(p.id),'link'));
     card.append(head);
     const chips=node('div',null,'chips');
     for(const role of p.roles)chips.append(node('span',roleNames.get(role)||role,'chip'));
@@ -525,16 +517,13 @@ function requestFor(i) {
 function component(title, cls='block') {
   const section=node('section',null,cls);section.append(node('h3',title));return section;
 }
-function dataRow(left,right,missing) {
-  const row=node('li',null,missing?'gap':'');row.append(node('span',left),node('span',right));return row;
-}
 function sourceLink(title,url){
   const el=node('a',title);
   el.href=url;el.rel='noreferrer noopener';el.target='_blank';return el;
 }
 function pairSection(pairs) {
-  const section=component('Взаимодействие пар');
-  if(!pairs.length){section.append(paragraph('Карточки появятся, когда в составе будет минимум два человека.'));return section;}
+  const section=component('Рабочие отношения участников');
+  if(!pairs.length){section.append(paragraph('Для анализа рабочих отношений требуются профили как минимум двух участников.'));return section;}
   for(const pair of pairs){
     const details=node('details'),left=personName(pair.left),right=personName(pair.right);
     const summary=node('summary');
@@ -548,20 +537,20 @@ function pairSection(pairs) {
       const text=directional?left+' → '+right+': '+pair.relation+'. '+right+' → '+left+': '+pair.reverse_relation+'.':'По справочнику: '+pair.relation+'.';
       body.append(paragraph(text,'wrap'));
     }else body.append(paragraph('Тип одного или обоих участников не определён. Соционическое описание недоступно.','wrap'));
-    if(pair.strength)body.append(paragraph('Ресурс пары: '+pair.strength,'wrap'));
-    if(pair.risk)body.append(paragraph('Стоит обсудить: '+pair.risk,'wrap'));
+    if(pair.strength)body.append(paragraph(pair.strength,'wrap'));
+    if(pair.risk)body.append(paragraph(pair.risk,'wrap'));
     body.append(paragraph('Общие роли: '+(formatRoles(pair.shared_roles)||'нет совпадений')+'.','wrap'));
     if(pair.complementary_roles.length)body.append(paragraph('Разные роли: '+formatRoles(pair.complementary_roles)+'.','wrap'));
-    body.append(paragraph('Обсудите: '+pair.question,'wrap'));details.append(body);section.append(details);
+    body.append(paragraph(pair.question,'wrap'));details.append(body);section.append(details);
   }
   const ref=node('p',null,'text-note');ref.append('Справочная модель взаимодействия. ',sourceLink('Таблица отношений',catalog.sources.relations));section.append(ref);
   return section;
 }
 function insightSection(i) {
-  const section=component('Нейросетевой разбор','block explain');
+  const section=component('Подготовка к обсуждению','block explain');
   const task=explanations.get(i);
   if(!task){
-    const generate=btn('Разобрать этот состав',async()=>{
+    const generate=btn('Подготовить вопрос',async()=>{
       const snapshot=revision;
       explanations.set(i,{pending:true});section.replaceWith(insightSection(i));
       try {
@@ -575,7 +564,7 @@ function insightSection(i) {
       const old=document.querySelector('#variant-'+i+' .explain');
       if(old)old.replaceWith(insightSection(i));
     },'btn explain-button');
-    section.append(paragraph('Получите вопрос для встречи и посмотрите, какие наблюдения лежат в его основе.','text-note'),
+    section.append(paragraph('Вопрос для рабочей встречи составляется с учётом незакрытых ролей, навыков и доступности участников.','text-note'),
       paragraph(selectedModel?'Выбрана модель Ollama: '+selectedModel:'Языковая модель выбирается автоматически.','model-source'),generate);return section;
   }
   if(task.pending){
@@ -606,88 +595,188 @@ function insightSection(i) {
   if(report.model)details.append(paragraph('Модель ранжирования: '+report.model+'.','text-note'));
   section.append(details,btn('Повторить разбор',()=>{explanations.delete(i);section.replaceWith(insightSection(i));},'link'));return section;
 }
-function peopleStack(ids) {
-  const row=node('div',null,'avatar-stack');
-  for(const id of ids.slice(0,4)) {
-    const p=workspace.people.find(person=>person.id===id); if(p)row.append(avatar(p,true));
-  }
-  if(ids.length>4)row.append(node('span','+'+(ids.length-4),'stack-more'));
-  return row;
+function compositionHeading(index) {
+  const variant = workspace.variants[index];
+  const wrapper = node('div', null, 'composition-heading');
+  const edit = btn('Изменить', () => variantEditor(index), 'link');
+  edit.setAttribute('aria-label', 'Изменить состав «' + variant.name + '»');
+  wrapper.append(node('strong', variant.name), edit);
+  return wrapper;
 }
-function cardFor(i,data,error) {
-  const v=workspace.variants[i],card=node('article',null,'card');card.id='variant-'+i;
-  const head=node('header',null,'variant-head'), top=node('div',null,'split'),title=node('h2',v.name);
-  title.id='variant-title-'+i;card.setAttribute('aria-labelledby',title.id);
-  top.append(node('span',i===0?'Вариант А':'Вариант Б','variant-label'),btn('Изменить',()=>variantEditor(i),'link'));
-  const people=node('div',null,'roster-line');
-  people.append(peopleStack(v.members),paragraph(formatPeople(v.members)||'Участники ещё не выбраны','names'));
-  head.append(top,title,people);card.append(head);
-  if(error){card.append(paragraph(error,'form-error'),btn('Повторить расчёт',refresh));return card;}
-  if(!data){card.append(paragraph('Считаем покрытие ролей…','block thin'));return card;}
-  const metrics=node('div',null,'metrics');
-  const skillEntries=Object.entries(data.skills.assignments);
-  for(const [label,covered,total] of [['Роли этапа',data.coverage.covered,data.coverage.total],['Навыки',skillEntries.filter(([,v])=>v.length).length,skillEntries.length]]) {
-    const metric=node('div',null,'metric'),numbers=node('div',null,'metric-numbers');
-    numbers.append(node('strong',String(covered)),node('span','из '+total));
-    const track=node('div',null,'track');
-    if(total>0) {
-      const fill=node('i');fill.style.width=(100*covered/total)+'%';track.append(fill);
-    }
-    track.setAttribute('aria-hidden','true');metric.append(node('small',label),numbers,track);metrics.append(metric);
-  }
-  card.append(metrics);
-  if(detailView==='pairs'){card.append(pairSection(data.pairs));return card;}
-  if(detailView==='ai'){card.append(insightSection(i));return card;}
-  const roles=component('Распределение ролей'),rows=node('ul',null,'rows');
-  if(!data.required_roles.length)roles.append(paragraph('Укажите роли в настройках этапа.'));
-  for(const id of data.required_roles){
-    const assigned=data.assignments[id],possible=data.possible_assignments[id];
-    const label=assigned.length?formatPeople(assigned):possible.length?'Уточнить: '+formatPeople(possible):'Нет исполнителя';
-    rows.append(dataRow(roleNames.get(id),label,!assigned.length));
-  }
-  roles.append(rows);
-  if(data.availability.unknown.length)roles.append(paragraph('Доступность уточняется: '+formatPeople(data.availability.unknown)+'.'));
-  if(data.availability.unavailable.length)roles.append(paragraph('Недоступны: '+formatPeople(data.availability.unavailable)+'.'));
-  card.append(roles);
-  if(skillEntries.length){
-    const skills=component('Навыки этапа'),list=node('ul',null,'rows');
-    for(const [skill,ids] of skillEntries)list.append(dataRow(skill,ids.length?formatPeople(ids):'Уточнить навык',!ids.length));
-    skills.append(list);card.append(skills);
-  }
-  return card;
-}
-function renderCards(){
-  for(const tab of byId('detail-tabs').querySelectorAll('button'))tab.setAttribute('aria-pressed',String(tab.dataset.detail===detailView));
-  variants.replaceChildren(...workspace.variants.map((_,i)=>cardFor(i,analyses.get(i)?.data,analyses.get(i)?.error)));
-}
-function stageMap() {
-  const graph=byId('stage-graph');graph.replaceChildren();
-  const available=workspace.people.filter(p=>p.available===true);
-  const shown=available.slice(0,3);
-  const orb=node('div',null,'orbital-field');orb.setAttribute('aria-hidden','true');
-  for(let n=0;n<3;n++)orb.append(node('i'));
-  graph.append(orb);
-  const slots=shown.length===1?[1]:shown.length===2?[0,2]:[0,1,2];
-  shown.forEach((p,i)=>{
-    const n=btn('',()=>personEditor(p.id),'map-node spot-'+slots[i]);n.setAttribute('aria-label','Открыть профиль: '+p.name);
-    n.append(avatar(p),node('span',p.name,'map-name'));graph.append(n);
+
+function comparisonTable(title, results) {
+  const table = node('table', null, 'worksheet');
+  table.append(node('caption', title));
+  const header = table.createTHead().insertRow();
+  const criterion = node('th', 'Показатель');
+  criterion.scope = 'col';
+  header.append(criterion);
+  results.forEach((result, index) => {
+    const heading = node('th');
+    heading.scope = 'col';
+    heading.append(compositionHeading(index));
+    header.append(heading);
   });
-  const count=available.length>3?' · ещё '+(available.length-3):'';
-  graph.append(node('p',available.length?'Доступны на этапе'+count:'Нет подтверждённых участников','map-caption'));
+  return table;
 }
-async function refresh(){
-  const version=++revision;explanations.clear();analyses.clear();
-  byId('stage-title').textContent=workspace.stage;
-  byId('demo-label').hidden=!workspace.example;
-  byId('stage-facts').replaceChildren(node('span','Роли: '+workspace.required_roles.length),node('span','Навыки: '+workspace.required_skills.length));
-  stageMap();renderCards();
-  await Promise.all(workspace.variants.map(async(_,i)=>{
-    let data,error;
-    try{data=await api('/api/analyze',requestFor(i));}catch(err){error=err.message;}
-    if(revision!==version)return;
-    analyses.set(i,{data,error});
-    byId('variant-'+i).replaceWith(cardFor(i,data,error));
+
+function addWorksheetRow(body, label, values, description) {
+  const tr = body.insertRow();
+  const header = node('th', label);
+  header.scope = 'row';
+  if (description) header.append(node('small', description));
+  tr.append(header);
+  for (const value of values) {
+    const cell = tr.insertCell();
+    if (typeof value === 'string') cell.textContent = value;
+    else cell.append(value);
+  }
+}
+
+function absence(label) {
+  return node('span', label, 'unassigned');
+}
+
+function addGroup(table, title) {
+  const body = table.createTBody();
+  const head = node('th', title);
+  head.colSpan = 3;
+  head.scope = 'rowgroup';
+  body.insertRow().append(head);
+  return body;
+}
+
+function availabilityText(data) {
+  const missing = data.availability.unavailable;
+  const pending = data.availability.unknown;
+  const records = [data.availability.available.length + ' из ' + data.members.length];
+  if (missing.length) records.push('Недоступны: ' + formatPeople(missing));
+  if (pending.length) records.push('Ожидается подтверждение: ' + formatPeople(pending));
+  return records.join('. ');
+}
+
+function rolesWorksheet(results) {
+  const table = comparisonTable('Распределение командных ролей', results);
+  const body = table.createTBody();
+  addWorksheetRow(body, 'Участники', results.map(data => formatPeople(data.members.map(p => p.id)) || 'Состав не определён'));
+  addWorksheetRow(body, 'Доступны на этапе', results.map(availabilityText));
+  const roles = addGroup(table, 'Поведенческие роли по методике Р. Белбина');
+  if (!workspace.required_roles.length) {
+    addWorksheetRow(roles, 'Требуемые роли', results.map(() => 'Укажите в условиях этапа'));
+  }
+  for (const role of workspace.required_roles) {
+    const description = catalog.roles.find(record => record.id === role)?.description;
+    const assignments = results.map(data => {
+      const people = data.assignments[role];
+      if (people.length) return formatPeople(people);
+      const possible = data.possible_assignments[role];
+      return absence(possible.length ? 'Уточнить доступность: ' + formatPeople(possible) : 'Роль свободна');
+    });
+    addWorksheetRow(roles, roleNames.get(role) || role, assignments, description);
+  }
+  if (workspace.required_skills.length) {
+    const skills = addGroup(table, 'Профессиональные навыки');
+    for (const skill of workspace.required_skills) {
+      addWorksheetRow(skills, skill, results.map(data => {
+        const names = formatPeople(data.skills.assignments[skill] || []);
+        return names || absence('Навык не подтверждён');
+      }));
+    }
+  }
+  const balance = addGroup(table, 'Баланс состава');
+  addWorksheetRow(balance, 'Обеспеченность ролями', results.map(data => data.coverage.total
+    ? data.coverage.covered + ' из ' + data.coverage.total : 'Роли не заданы'));
+  addWorksheetRow(balance, 'Роли без подмены', results.map(data => formatRoles(data.team_review.role_balance.single_owner) || 'Нет'));
+  addWorksheetRow(balance, 'Роли с подменой', results.map(data => formatRoles(data.team_review.role_balance.backed_up) || 'Нет'));
+  return table;
+}
+
+function teamCommunication(results) {
+  const table = comparisonTable('Условия взаимодействия в команде', results);
+  const body = table.createTBody();
+  addWorksheetRow(body, 'Социотипы участников', results.map(data => {
+    if (!data.members.length) return 'Состав не определён';
+    const list = node('ul', null, 'type-list');
+    for (const person of data.members) {
+      const item = node('li');
+      item.append(node('strong', personName(person.id)), node('span', typeNames.get(person.type) || 'Тип не указан'));
+      list.append(item);
+    }
+    return list;
   }));
+  const group = addGroup(table, 'Сочетания социотипов внутри состава');
+  addWorksheetRow(group, 'Связи с известными типами', results.map(data => {
+    const info = data.team_review.communication;
+    return info.total ? info.known + ' из ' + info.total : 'Меньше двух участников';
+  }));
+  addWorksheetRow(group, 'Дуальные отношения', results.map(data => String(data.team_review.communication.complement)), 'Справочная модель предполагает взаимное дополнение.');
+  addWorksheetRow(group, 'Требуют обсуждения', results.map(data => String(data.team_review.communication.discuss)), 'Отношения конфликта или ревизии по справочной таблице.');
+  addWorksheetRow(group, 'Другие известные отношения', results.map(data => String(data.team_review.communication.other)));
+  addWorksheetRow(group, 'Недостаточно данных', results.map(data => String(data.team_review.communication.unknown)));
+  return table;
+}
+
+function memberPanels(results, variantContent) {
+  const panels = node('div', null, 'variant-panels');
+  results.forEach((data, index) => {
+    const panel = node('article', null, 'detail-panel');
+    panel.id = 'variant-' + index;
+    panel.append(node('h2', workspace.variants[index].name),
+      paragraph(formatPeople(data.members.map(p => p.id)) || 'Состав не определён', 'roster'),
+      variantContent(data, index));
+    panels.append(panel);
+  });
+  return panels;
+}
+
+function renderCards() {
+  for (const tab of byId('detail-tabs').querySelectorAll('button')) {
+    tab.setAttribute('aria-pressed', String(tab.dataset.detail === detailView));
+  }
+  const loaded = workspace.variants.map((_, i) => analyses.get(i));
+  const error = loaded.find(item => item?.error);
+  if (error) {
+    variants.setAttribute('aria-busy', 'false');
+    variants.replaceChildren(paragraph(error.error, 'form-error'), btn('Повторить расчёт', refresh));
+    return;
+  }
+  if (loaded.some(item => !item?.data)) {
+    variants.setAttribute('aria-busy', 'true');
+    variants.replaceChildren(paragraph('Идёт расчёт по профилям команды…'));
+    return;
+  }
+  variants.setAttribute('aria-busy', 'false');
+  const results = loaded.map(item => item.data);
+  if (detailView === 'roles') {
+    variants.replaceChildren(rolesWorksheet(results), paragraph('При распределении ролей и навыков учитываются участники, подтвердившие доступность на текущем этапе.', 'table-note'));
+  } else if (detailView === 'pairs') {
+    variants.replaceChildren(teamCommunication(results),
+      paragraph('Учтены все участники выбранного состава. Соционическое описание служит основанием для обсуждения распределения задач и порядка согласования решений.', 'table-note'),
+      memberPanels(results, data => pairSection(data.pairs)));
+  } else {
+    variants.replaceChildren(memberPanels(results, (_, index) => insightSection(index)));
+  }
+}
+
+async function refresh() {
+  const version = ++revision;
+  explanations.clear();
+  analyses.clear();
+  byId('stage-title').textContent = workspace.stage;
+  byId('demo-label').hidden = !workspace.example;
+  byId('stage-facts').textContent = 'Требуемых ролей: ' + workspace.required_roles.length +
+    '. Обязательных навыков: ' + workspace.required_skills.length + '.';
+  renderCards();
+  await Promise.all(workspace.variants.map(async (_, index) => {
+    let result;
+    try {
+      result = {data: await api('/api/analyze', requestFor(index))};
+    } catch (error) {
+      result = {error: error.message};
+    }
+    if (revision === version) analyses.set(index, result);
+  }));
+  if (revision === version) renderCards();
 }
 async function launch(){
   try{

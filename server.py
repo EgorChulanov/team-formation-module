@@ -17,7 +17,7 @@ import neural
 import selection
 from language_model import LocalDiscussion, discussion_facts
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 APP_ID = "team-roles-socionics"
 ROOT = Path(__file__).resolve().parent
 STATIC_FILES = {

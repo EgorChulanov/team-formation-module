@@ -1,5 +1,6 @@
 """Расчёт профиля и состава команды. Модуль работает без сетевых запросов."""
 
+from collections import Counter
 from itertools import combinations
 
 
@@ -248,6 +249,25 @@ def _pair(left, right):
     return pair
 
 
+def team_review(assignments, pairs):
+    """Сводка по ролям этапа и всем связям между участниками выбранного состава."""
+    role_balance = {
+        "uncovered": [role for role, owners in assignments.items() if not owners],
+        "single_owner": [role for role, owners in assignments.items() if len(owners) == 1],
+        "backed_up": [role for role, owners in assignments.items() if len(owners) > 1],
+    }
+    signals = Counter(pair["signal"] for pair in pairs)
+    communication = {
+        "total": len(pairs),
+        "known": len(pairs) - signals["unknown"],
+        "unknown": signals["unknown"],
+        "complement": signals["complement"],
+        "discuss": signals["discuss"],
+        "other": signals["possible"],
+    }
+    return {"role_balance": role_balance, "communication": communication}
+
+
 def analyze(required_roles, members, required_skills=None):
     """Покрытие задач этапа и тематические вопросы к каждой уникальной паре."""
     required = _known_ids(required_roles, ROLE_IDS, "Требуемые роли")
@@ -270,6 +290,7 @@ def analyze(required_roles, members, required_skills=None):
         for s in skills:
             if s.casefold() in portfolio:
                 skill_assignments[s].append(p["id"])
+    pairs = [_pair(left, right) for left, right in combinations(profiles, 2)]
     return {
         "required_roles": required, "covered_roles": covered, "missing_roles": missing,
         "coverage": {"covered": len(covered), "total": len(required),
@@ -279,6 +300,7 @@ def analyze(required_roles, members, required_skills=None):
         "availability": {"available": [p["id"] for p in available],
                          "unavailable": [p["id"] for p in profiles if p["available"] is False],
                          "unknown": [p["id"] for p in unconfirmed]},
-        "pairs": [_pair(a, b) for a, b in combinations(profiles, 2)],
+        "pairs": pairs,
+        "team_review": team_review(assignments, pairs),
         "members": profiles,
     }

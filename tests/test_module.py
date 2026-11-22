@@ -25,6 +25,22 @@ class ProjectExample(unittest.TestCase):
         self.assertEqual(right["missing_roles"], ["implementer"])
         self.assertNotEqual(left["pairs"][0]["relation"], right["pairs"][0]["relation"])
 
+    def test_team_review_distinguishes_role_owners_and_all_relationships(self):
+        team = [self.members[0], dict(self.members[1], roles=["plant", "implementer"]),
+                dict(self.members[2], type=None, available=None)]
+        review = analyze(["plant", "implementer", "monitor"], team)["team_review"]
+        self.assertEqual(review["role_balance"], {
+            "backed_up": ["plant"], "single_owner": ["implementer"], "uncovered": ["monitor"],
+        })
+        self.assertEqual(review["communication"], {
+            "total": 3, "known": 1, "unknown": 2, "complement": 1, "discuss": 0, "other": 0,
+        })
+
+    def test_empty_team_has_no_relationships(self):
+        review = analyze(["plant"], [])["team_review"]
+        self.assertEqual(review["role_balance"]["uncovered"], ["plant"])
+        self.assertEqual(sum(review["communication"].values()), 0)
+
     def test_selection_requires_confirmed_availability(self):
         self.members[2]["available"] = None
         result = suggest(self.roles, [], self.members, 2)
