@@ -6,6 +6,15 @@ const editor = byId('editor');
 const dialogBody = byId('dialog-body');
 const storageKey = 'project-team-module:workspace:v1';
 let catalog, workspace;
+let detailView = 'roles';
+let matchGeneration = 0;
+let modelRequest = 0;
+let modelInfo = null;
+let selectedModel = '';
+const analyses = new Map();
+const modelKey = 'project-team-module:language-model:v1';
+const sections = ['compare','people','projects'];
+
 let roleNames, typeNames;
 let revision = 0;
 let storageAvailable = true;
@@ -101,6 +110,10 @@ function demo() {
       {id:'ivan',name:'Иван',roles:['implementer'],type:'SEI',skills:['Прототипирование'],available:true},
       {id:'vera',name:'Вера',roles:['monitor'],type:'ESI',skills:['Прототипирование'],available:true}
     ].map(p=>({...p,roleSource:'Учебный пример',typeSource:'Учебный пример'})),
+    projects:[
+      {id:'prototype',name:'Лаборатория прототипа',required_roles:['plant','monitor','implementer'],required_skills:['Прототипирование'],members:['olga','vera'],capacity:4},
+      {id:'research',name:'Исследование продукта',required_roles:['plant','monitor','resource'],required_skills:['Интервью'],members:['vera'],capacity:3}
+    ],
     variants:[{name:'Ольга и Иван',members:['olga','ivan']},{name:'Ольга и Вера',members:['olga','vera']}]
   };
 }
@@ -116,6 +129,13 @@ function parseSaved(raw) {
   }
   for (const group of s.variants) if (!group || typeof group.name !== 'string' || !Array.isArray(group.members) ||
       group.members.some(id => !keys.has(id))) throw new Error('Повреждён состав.');
+  if (!Array.isArray(s.projects)) {
+    s.projects=[{id:'current-stage',name:s.stage,required_roles:[...s.required_roles],
+      required_skills:[...s.required_skills],members:[...s.variants[0].members],capacity:null}];
+  }
+  if(s.projects.some(p=>!p || typeof p.name!=='string' || typeof p.id!=='string' ||
+      !Array.isArray(p.required_roles) || !Array.isArray(p.required_skills) || !Array.isArray(p.members) ||
+      p.members.some(id=>!keys.has(id)))) throw new Error('Повреждён список проектов.');
   return s;
 }
 function save() {
@@ -125,17 +145,21 @@ function save() {
   byId('storage-status').textContent = storageAvailable ? 'Сохранено в браузере' : 'Только в этой вкладке';
 }
 function commit() {
-  save(); editor.close(); renderPeople(); refresh();
+  save(); editor.close(); renderPeople(); renderProjects(); refresh();
 }
 function showView(key) {
-  const compare = key === 'compare';
-  byId('compare-view').hidden = !compare; byId('people-view').hidden = compare;
-  for (const [id, active] of [['nav-compare',compare],['nav-people',!compare]]) {
-    if (active) byId(id).setAttribute('aria-current','page');
-    else byId(id).removeAttribute('aria-current');
+  const active=sections.includes(key)?key:'compare';
+  for(const view of sections) {
+    byId(view+'-view').hidden=view!==active;
+    const tab=byId('nav-'+view);
+    if(view===active) tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current');
   }
-  document.title = (compare ? 'Сравнение составов' : 'Участники') + ' | Состав команды';
+  document.title=({compare:'Сравнение составов',people:'Участники',projects:'Поиск проекта'})[active]+' | Состав команды';
   window.scrollTo(0,0);
+}
+function navigate(view) {
+  if(location.hash==='#'+view) showView(view);
+  else location.hash=view;
 }
 function stageEditor() {
   const form = node('form');
@@ -159,6 +183,7 @@ function suggestionEditor() {
   size.input.max = String(Math.min(48, Math.max(1, workspace.people.length)));
   const available = workspace.people.filter(p => p.available === true).length;
   size.input.value = String(Math.min(Math.max(1, available), Math.max(2, workspace.variants[0].members.length)));
+  const fixed = checks('Кого обязательно включить', workspace.people.filter(p=>p.available===true).map(p=>[p.id,p.name]), []);
   const status = paragraph('', 'text-note');
   status.setAttribute('role', 'status');
   const preview = node('div', null, 'preview-list');
@@ -167,9 +192,10 @@ function suggestionEditor() {
   const controls = node('div', null, 'buttons');
   controls.append(btn('Отмена', () => editor.close()), calculate);
   form.append(paragraph('Модуль ищет доступных участников с нужными ролями и навыками. Сначала выберите размер команды, затем отметьте результаты для сравнения.'),
-    size.wrap, controls, status, preview);
+    size.wrap, fixed.group, controls, status, preview);
   let generation = 0;
-  size.input.addEventListener('input', () => {
+  form.addEventListener('input', (event) => {
+    if (event.target !== size.input && !fixed.inputs.includes(event.target)) return;
     generation++;
     preview.replaceChildren(); status.textContent = ''; calculate.disabled = false;
   });
@@ -184,7 +210,7 @@ function suggestionEditor() {
         required_roles: workspace.required_roles,
         required_skills: workspace.required_skills,
         members: workspace.people,
-        size: Number(size.input.value)
+        size: Number(size.input.value), fixed_members: fixed.values()
       });
       if (at !== generation || !form.isConnected || !editor.open) return;
       const choices = data.variants.slice(0, 2);
@@ -210,6 +236,7 @@ function suggestionEditor() {
         row.append(label, paragraph(formatPeople(choice.members), 'wrap'),
           paragraph('Роли: ' + choice.covered_roles + ' из ' + choice.total_roles +
             '. Навыки: ' + choice.covered_skills + ' из ' + choice.total_skills + '.'));
+        if(Number.isFinite(choice.reserve_estimate)) row.append(reserveLine(choice));
         box.addEventListener('change', () => { apply.disabled = !selected.some(item => item.checked); });
         preview.append(row);
       });
@@ -309,7 +336,7 @@ function personEditor(id) {
     actionRow.prepend(btn('Удалить',()=>{
       if(!window.confirm('Удалить профиль «'+p.name+'» и убрать его из обоих составов?'))return;
       workspace.people=workspace.people.filter(x=>x.id!==id);
-      for(const v of workspace.variants)v.members=v.members.filter(x=>x!==id);
+      for(const v of [...workspace.variants,...workspace.projects])v.members=v.members.filter(x=>x!==id);
       commit();
     },'link danger'));
   }
@@ -323,19 +350,174 @@ function personEditor(id) {
   });
   openEditor(current?'Профиль участника':'Новый участник',form);
 }
+function avatar(person, small=false) {
+  const el=node('span',null,'avatar'+(small?' small':''));
+  const letters=person.name.trim().split(/\s+/).slice(0,2).map(n=>Array.from(n)[0]).join('').toLocaleUpperCase('ru');
+  el.textContent=letters||'?';
+  const color=Array.from(person.id).reduce((v,c)=>v+c.codePointAt(0),0)%6;
+  el.dataset.color=String(color);
+  el.setAttribute('aria-hidden','true');
+  return el;
+}
 function renderPeople() {
-  const container=byId('people');container.replaceChildren();byId('nav-count').textContent=workspace.people.length;
-  if(!workspace.people.length)container.append(paragraph('Добавьте первого участника, чтобы собрать команду.','empty'));
-  for(const p of workspace.people){
-    const card=node('article',null,'person'),head=node('div',null,'person-top'),chips=node('div',null,'chips');
-    head.append(node('h3',p.name),btn('Изменить',()=>personEditor(p.id),'link'));
+  const container=byId('people'); container.replaceChildren();
+  byId('nav-count').textContent=workspace.people.length;
+  if(!workspace.people.length) container.append(paragraph('Добавьте первого участника, чтобы собрать команду.','empty'));
+  for(const p of workspace.people) {
+    const card=node('article',null,'person'), head=node('header',null,'person-top');
+    const meta=node('div',null,'person-meta');
+    const status=p.available===true?'Доступен':p.available===false?'Недоступен':'Доступность уточняется';
+    meta.append(node('h3',p.name),node('span',status,'person-status'+(p.available===true?' available':'')));
+    head.append(avatar(p),meta,btn('Изменить',()=>personEditor(p.id),'link'));
+    card.append(head);
+    const chips=node('div',null,'chips');
     for(const role of p.roles)chips.append(node('span',roleNames.get(role)||role,'chip'));
-    if(!p.roles.length)chips.append(paragraph('Роли ещё не подтверждены.'));
-    card.append(head,chips,paragraph('Социотип: '+(typeNames.get(p.type)||'не определён')+'. '+(p.available===null?'Доступность уточняется':p.available?'Доступен на этапе':'Недоступен на этапе')+'.'));
-    if(p.skills.length)card.append(paragraph('Навыки: '+p.skills.join(', ')+'.'));
+    card.append(chips,infoLine('Социотип',typeNames.get(p.type)||'Не определён'),
+      infoLine('Навыки',p.skills.join(', ')||'Не указаны'));
     container.append(card);
   }
 }
+function reserveLine(record) {
+  const details=node('details',null,'reserve');
+  details.append(node('summary','Резерв покрытия: около '+Math.round(record.reserve_estimate*100)+'%'),
+    paragraph('Сколько требований этапа, по оценке модели '+record.rank_model+', останется закрыто, если один человек выпадет из состава.','text-note'));
+  return details;
+}
+function infoLine(title,value) {
+  const row=node('p',null,'info-line');row.append(node('small',title),node('span',value));return row;
+}
+function projectEditor(id) {
+  const record=workspace.projects.find(p=>p.id===id);
+  const project=record||{name:'',required_roles:[],required_skills:[],members:[],capacity:null};
+  const form=node('form'),title=textField('Название проекта',project.name);
+  const roles=checks('Какие роли требуются',catalog.roles.map(r=>[r.id,r.label,r.description]),project.required_roles);
+  const skills=textField('Нужные навыки через запятую',project.required_skills.join(', '),350,false);
+  const members=checks('Кто уже участвует',workspace.people.map(p=>[p.id,p.name]),project.members);
+  const size=textField('Всего мест в команде',project.capacity==null?'':String(project.capacity),2,false);
+  size.input.type='number';size.input.min='1';size.input.max='48';size.input.placeholder='Без ограничения';
+  const controls=actions();
+  if(record)controls.prepend(btn('Удалить',()=>{
+    if(!window.confirm('Удалить проект «'+project.name+'»?'))return;
+    workspace.projects=workspace.projects.filter(p=>p.id!==id);commit();
+  },'link danger'));
+  form.append(title.wrap,roles.group,skills.wrap,members.group,size.wrap,controls);
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const name=title.input.value.trim(),capacity=size.input.value?Number(size.input.value):null;
+    if(!name){formError(form,'Укажите название проекта.');return;}
+    if(capacity!=null && capacity<members.values().length){formError(form,'Число мест должно вмещать текущих участников.');return;}
+    const data={id:record?.id||crypto.randomUUID(),name,required_roles:roles.values(),required_skills:splitSkills(skills.input.value),members:members.values(),capacity};
+    if(record)workspace.projects[workspace.projects.indexOf(record)]=data;else workspace.projects.push(data);
+    commit();
+  });
+  openEditor(record?'Настройка проекта':'Новый проект',form);
+}
+function renderProjects() {
+  ++matchGeneration;
+  const old=byId('candidate')?.value;
+  const selected=workspace.people.find(p=>p.id===old) || workspace.people.find(p=>p.id==='ivan') || workspace.people[0];
+  const field=selectField('Профиль участника',workspace.people.map(p=>[p.id,p.name]),selected?.id||'');
+  field.input.id='candidate';field.input.disabled=!workspace.people.length;
+  field.input.addEventListener('change',()=>{++matchGeneration;byId('match-results').replaceChildren();byId('match-button').disabled=false;});
+  byId('match-profile').replaceChildren(field.wrap);
+  byId('match-results').replaceChildren();
+  byId('match-button').disabled=!workspace.people.length || !workspace.projects.length;
+  const list=byId('projects');list.replaceChildren();
+  for(const p of workspace.projects) {
+    const card=node('article',null,'person project-card'),head=node('div',null,'person-top');
+    head.append(node('h3',p.name),btn('Изменить',()=>projectEditor(p.id),'link'));
+    card.append(head,infoLine('Состав',formatPeople(p.members)||'Пока не набран'),
+      infoLine('Роли',formatRoles(p.required_roles)||'Не указаны'),infoLine('Навыки',p.required_skills.join(', ')||'Не указаны'),
+      infoLine('Свободные места',p.capacity==null?'Без ограничения':String(Math.max(0,p.capacity-p.members.length))));
+    list.append(card);
+  }
+  if(!workspace.projects.length)list.append(paragraph('Добавьте проект, его роли и текущих участников.','empty'));
+  if(!workspace.people.length)byId('match-results').append(paragraph('Добавьте профиль в разделе «Участники».','empty'));
+}
+async function matchProjects() {
+  const container=byId('match-results'),control=byId('match-button'),person=byId('candidate').value;
+  const serial=++matchGeneration;
+  control.disabled=true;container.replaceChildren(paragraph('Сопоставляем профиль с открытыми ролями…','empty'));
+  try{
+    const result=await api('/api/projects/match',{person_id:person,members:workspace.people,projects:workspace.projects});
+    if(serial!==matchGeneration)return;
+    container.replaceChildren();
+    if(!result.matches.length){
+      const panel=node('div',null,'empty');panel.append(node('strong','Подходящих проектов пока нет.'));
+      const {already_member,full,no_open_role}=result.excluded||{};
+      const reasons=[];
+      if(already_member)reasons.push('Уже в составе: '+already_member);if(full)reasons.push('Все места заняты: '+full);
+      if(no_open_role)reasons.push('Нет совпадающих открытых задач: '+no_open_role);
+      panel.append(paragraph(reasons.join('. ')||'Проверьте доступность участника и требования проектов.'));
+      container.append(panel);return;
+    }
+    container.append(node('h2','Подходящие проекты','section-title'));
+    for(const match of result.matches){
+      const project=workspace.projects.find(p=>p.id===match.id);
+      const card=node('article',null,'match-card'),head=node('div',null,'split');
+      head.append(node('h3',match.name),btn('Сравнить с участником',()=>{
+        if(!project)return;
+        workspace.stage=project.name;workspace.required_roles=[...project.required_roles];workspace.required_skills=[...project.required_skills];
+        workspace.variants=[{name:'Текущий состав',members:[...project.members]},
+          {name:'Новый состав',members:[...project.members,person]}];
+        detailView='roles';save();refresh();navigate('compare');
+      },'btn'));
+      card.append(head);
+      if(match.added_roles.length)card.append(infoLine('Закроет роли',formatRoles(match.added_roles)));
+      if(match.added_skills.length)card.append(infoLine('Добавит навыки',match.added_skills.join(', ')));
+      if(Number.isFinite(match.reserve_estimate))card.append(reserveLine(match));
+      if(match.question){const box=node('div',null,'discussion');box.append(node('h4','Вопрос для команды'),paragraph(match.question,'wrap'),paragraph('Подобрала встроенная модель '+match.question_model,'text-note'));card.append(box);}
+      if(match.pairs?.length)card.append(pairSection(match.pairs));
+      container.append(card);
+    }
+  }catch(error){if(serial===matchGeneration)container.replaceChildren(paragraph(error.message,'form-error'));}
+  finally{if(serial===matchGeneration)control.disabled=false;}
+}
+function updateModelIndicator(){
+  const button=byId('model-settings');
+  button.dataset.state=modelInfo?.available && modelInfo.models.length?'ready':modelInfo?'offline':'unknown';
+  button.title=modelInfo?.available?'Установлено локальных моделей: '+modelInfo.models.length:'Настройки локальной языковой модели';
+}
+async function loadModels() {
+  const call=++modelRequest;
+  let info;
+  try{info=await api('/api/models');if(!Array.isArray(info.models))throw new Error('Список моделей недоступен.');}
+  catch(error){info={available:false,models:[],default_model:'',note:error.message};}
+  if(call===modelRequest){modelInfo=info;updateModelIndicator();}
+  return info;
+}
+function modelEditor() {
+  const form=node('form'),status=paragraph('Проверяем локальный Ollama…','model-info'),fields=node('div');
+  status.setAttribute('role','status');
+  const reload=btn('Обновить список',read);
+  const saveButton=node('button','Сохранить','btn primary');saveButton.type='submit';saveButton.disabled=true;
+  const controls=node('div',null,'buttons'); controls.append(reload,saveButton);
+  const hint=node('details',null,'instruction');hint.append(node('summary','Как добавить модель'));
+  const link=sourceLink('Установите Ollama','https://ollama.com/download');
+  const install=paragraph('');install.append(link,' и запустите приложение. В терминале загрузите модель, затем обновите список.');hint.append(install,node('code','ollama pull qwen3.5:4b'));
+  form.append(paragraph('Встроенная сеть ранжирует вопросы. Локальная языковая модель может сформулировать вопрос по данным состава.','thin'),status,fields,hint,controls);
+  let select,visit=0;
+  async function read(){
+    const now=++visit;reload.disabled=true;saveButton.disabled=true;status.textContent='Проверяем локальный Ollama…';
+    const info=await loadModels();if(now!==visit || !form.isConnected)return;
+    status.textContent=info.available ? (info.models.length?'Ollama отвечает. Установлено моделей: '+info.models.length+'.':'Ollama отвечает. Локальные модели ещё не установлены.') : 'Список Ollama недоступен. '+(info.note||'Запустите Ollama и обновите список.');
+    const choices=[['','Автоматически'+(info.default_model?' ('+info.default_model+')':'')],...info.models.map(m=>[m,m])];
+    if(selectedModel && !info.models.includes(selectedModel))choices.push([selectedModel,selectedModel+' (не найдена)']);
+    select=selectField('Языковая модель',choices,selectedModel);fields.replaceChildren(select.wrap);saveButton.disabled=false;reload.disabled=false;
+  }
+  form.addEventListener('submit',event=>{
+    event.preventDefault();if(!select)return;
+    const value=select.input.value;
+    if(selectedModel!==value){
+      selectedModel=value;
+      try{localStorage.setItem(modelKey,value);}catch{toast('Выбор модели сохранён только на время этой вкладки.');}
+      refresh();
+    }
+    editor.close();
+  });
+  openEditor('Локальные модели',form);read();
+}
+
 function requestFor(i) {
   const ids=workspace.variants[i].members;
   return {required_roles:workspace.required_roles,required_skills:workspace.required_skills,members:ids.map(id=>workspace.people.find(p=>p.id===id))};
@@ -355,13 +537,19 @@ function pairSection(pairs) {
   if(!pairs.length){section.append(paragraph('Карточки появятся, когда в составе будет минимум два человека.'));return section;}
   for(const pair of pairs){
     const details=node('details'),left=personName(pair.left),right=personName(pair.right);
-    details.append(node('summary',left+' и '+right));
+    const summary=node('summary');
+    const signals={possible:'Проверить по опыту',discuss:'Нужно обсудить',unknown:'Мало данных',complement:'Взаимодополнение'};
+    summary.append(node('span',left+' и '+right));
+    if(signals[pair.signal]) summary.append(node('small',signals[pair.signal],'pair-tag '+pair.signal));
+    details.append(summary);
     const body=node('div',null,'pair-body');
     if(pair.relation){
       const directional=pair.reverse_relation!==pair.relation;
       const text=directional?left+' → '+right+': '+pair.relation+'. '+right+' → '+left+': '+pair.reverse_relation+'.':'По справочнику: '+pair.relation+'.';
       body.append(paragraph(text,'wrap'));
     }else body.append(paragraph('Тип одного или обоих участников не определён. Соционическое описание недоступно.','wrap'));
+    if(pair.strength)body.append(paragraph('Ресурс пары: '+pair.strength,'wrap'));
+    if(pair.risk)body.append(paragraph('Стоит обсудить: '+pair.risk,'wrap'));
     body.append(paragraph('Общие роли: '+(formatRoles(pair.shared_roles)||'нет совпадений')+'.','wrap'));
     if(pair.complementary_roles.length)body.append(paragraph('Разные роли: '+formatRoles(pair.complementary_roles)+'.','wrap'));
     body.append(paragraph('Обсудите: '+pair.question,'wrap'));details.append(body);section.append(details);
@@ -377,7 +565,7 @@ function insightSection(i) {
       const snapshot=revision;
       explanations.set(i,{pending:true});section.replaceWith(insightSection(i));
       try {
-        const report=await api('/api/explain',requestFor(i));
+        const report=await api('/api/explain',{...requestFor(i),...(selectedModel?{model:selectedModel}:{})});
         if(snapshot!==revision)return;
         explanations.set(i,{report});
       }catch(err){
@@ -387,7 +575,8 @@ function insightSection(i) {
       const old=document.querySelector('#variant-'+i+' .explain');
       if(old)old.replaceWith(insightSection(i));
     },'btn explain-button');
-    section.append(paragraph('Встроенная нейросеть выберет, что обсудить первым. Если подключена языковая модель, она сформулирует вопрос по данным этого состава.','text-note'), generate);return section;
+    section.append(paragraph('Получите вопрос для встречи и посмотрите, какие наблюдения лежат в его основе.','text-note'),
+      paragraph(selectedModel?'Выбрана модель Ollama: '+selectedModel:'Языковая модель выбирается автоматически.','model-source'),generate);return section;
   }
   if(task.pending){
     const msg=paragraph('Готовим разбор на этом компьютере. Первый запуск может занять около минуты.');msg.setAttribute('role','status');section.append(msg);return section;
@@ -415,19 +604,40 @@ function insightSection(i) {
   details.append(list);
   if(report.limitation)details.append(paragraph(report.limitation,'text-note'));
   if(report.model)details.append(paragraph('Модель ранжирования: '+report.model+'.','text-note'));
-  section.append(details);return section;
+  section.append(details,btn('Повторить разбор',()=>{explanations.delete(i);section.replaceWith(insightSection(i));},'link'));return section;
+}
+function peopleStack(ids) {
+  const row=node('div',null,'avatar-stack');
+  for(const id of ids.slice(0,4)) {
+    const p=workspace.people.find(person=>person.id===id); if(p)row.append(avatar(p,true));
+  }
+  if(ids.length>4)row.append(node('span','+'+(ids.length-4),'stack-more'));
+  return row;
 }
 function cardFor(i,data,error) {
   const v=workspace.variants[i],card=node('article',null,'card');card.id='variant-'+i;
-  const head=node('header',null,'variant-head'),split=node('div',null,'split'),title=node('h2',v.name);
+  const head=node('header',null,'variant-head'), top=node('div',null,'split'),title=node('h2',v.name);
   title.id='variant-title-'+i;card.setAttribute('aria-labelledby',title.id);
-  head.append(node('span',i===0?'Вариант А':'Вариант Б','variant-label'));
-  split.append(title,btn('Изменить',()=>variantEditor(i),'link'));head.append(split,paragraph(formatPeople(v.members)||'Участники ещё не выбраны','names'));card.append(head);
+  top.append(node('span',i===0?'Вариант А':'Вариант Б','variant-label'),btn('Изменить',()=>variantEditor(i),'link'));
+  const people=node('div',null,'roster-line');
+  people.append(peopleStack(v.members),paragraph(formatPeople(v.members)||'Участники ещё не выбраны','names'));
+  head.append(top,title,people);card.append(head);
   if(error){card.append(paragraph(error,'form-error'),btn('Повторить расчёт',refresh));return card;}
   if(!data){card.append(paragraph('Считаем покрытие ролей…','block thin'));return card;}
-  const metric=node('div',null,'metric'),inner=node('div',null,'metric-main');
-  inner.append(node('strong',data.coverage.covered+' / '+data.coverage.total),node('span','ролей закрыто'));metric.append(inner);
-  const track=node('div',null,'track'),fill=node('i');fill.style.width=(data.coverage.percent || 0)+'%';track.append(fill);track.setAttribute('aria-hidden','true');metric.append(track);card.append(metric);
+  const metrics=node('div',null,'metrics');
+  const skillEntries=Object.entries(data.skills.assignments);
+  for(const [label,covered,total] of [['Роли этапа',data.coverage.covered,data.coverage.total],['Навыки',skillEntries.filter(([,v])=>v.length).length,skillEntries.length]]) {
+    const metric=node('div',null,'metric'),numbers=node('div',null,'metric-numbers');
+    numbers.append(node('strong',String(covered)),node('span','из '+total));
+    const track=node('div',null,'track');
+    if(total>0) {
+      const fill=node('i');fill.style.width=(100*covered/total)+'%';track.append(fill);
+    }
+    track.setAttribute('aria-hidden','true');metric.append(node('small',label),numbers,track);metrics.append(metric);
+  }
+  card.append(metrics);
+  if(detailView==='pairs'){card.append(pairSection(data.pairs));return card;}
+  if(detailView==='ai'){card.append(insightSection(i));return card;}
   const roles=component('Распределение ролей'),rows=node('ul',null,'rows');
   if(!data.required_roles.length)roles.append(paragraph('Укажите роли в настройках этапа.'));
   for(const id of data.required_roles){
@@ -439,24 +649,43 @@ function cardFor(i,data,error) {
   if(data.availability.unknown.length)roles.append(paragraph('Доступность уточняется: '+formatPeople(data.availability.unknown)+'.'));
   if(data.availability.unavailable.length)roles.append(paragraph('Недоступны: '+formatPeople(data.availability.unavailable)+'.'));
   card.append(roles);
-  if(Object.keys(data.skills.assignments).length){
+  if(skillEntries.length){
     const skills=component('Навыки этапа'),list=node('ul',null,'rows');
-    for(const [skill,ids] of Object.entries(data.skills.assignments))list.append(dataRow(skill,ids.length?formatPeople(ids):'Уточнить навык',!ids.length));
+    for(const [skill,ids] of skillEntries)list.append(dataRow(skill,ids.length?formatPeople(ids):'Уточнить навык',!ids.length));
     skills.append(list);card.append(skills);
   }
-  card.append(pairSection(data.pairs),insightSection(i));return card;
+  return card;
+}
+function renderCards(){
+  for(const tab of byId('detail-tabs').querySelectorAll('button'))tab.setAttribute('aria-pressed',String(tab.dataset.detail===detailView));
+  variants.replaceChildren(...workspace.variants.map((_,i)=>cardFor(i,analyses.get(i)?.data,analyses.get(i)?.error)));
+}
+function stageMap() {
+  const graph=byId('stage-graph');graph.replaceChildren();
+  const available=workspace.people.filter(p=>p.available===true);
+  const shown=available.slice(0,3);
+  const orb=node('div',null,'orbital-field');orb.setAttribute('aria-hidden','true');
+  for(let n=0;n<3;n++)orb.append(node('i'));
+  graph.append(orb);
+  const slots=shown.length===1?[1]:shown.length===2?[0,2]:[0,1,2];
+  shown.forEach((p,i)=>{
+    const n=btn('',()=>personEditor(p.id),'map-node spot-'+slots[i]);n.setAttribute('aria-label','Открыть профиль: '+p.name);
+    n.append(avatar(p),node('span',p.name,'map-name'));graph.append(n);
+  });
+  const count=available.length>3?' · ещё '+(available.length-3):'';
+  graph.append(node('p',available.length?'Доступны на этапе'+count:'Нет подтверждённых участников','map-caption'));
 }
 async function refresh(){
-  const version=++revision;explanations.clear();
+  const version=++revision;explanations.clear();analyses.clear();
   byId('stage-title').textContent=workspace.stage;
-  const facts=byId('stage-facts');facts.replaceChildren(paragraph('Ролей на этапе: '+workspace.required_roles.length+'  /  Обязательных навыков: '+workspace.required_skills.length,'stage-fact'));
-  if(workspace.example)facts.append(paragraph('Учебный пример. Измените роли этапа или составы.','stage-details'));
-  variants.replaceChildren(cardFor(0),cardFor(1));
+  byId('demo-label').hidden=!workspace.example;
+  byId('stage-facts').replaceChildren(node('span','Роли: '+workspace.required_roles.length),node('span','Навыки: '+workspace.required_skills.length));
+  stageMap();renderCards();
   await Promise.all(workspace.variants.map(async(_,i)=>{
     let data,error;
-    try{data=await api('/api/analyze',requestFor(i));}
-    catch(err){error=err.message;}
+    try{data=await api('/api/analyze',requestFor(i));}catch(err){error=err.message;}
     if(revision!==version)return;
+    analyses.set(i,{data,error});
     byId('variant-'+i).replaceWith(cardFor(i,data,error));
   }));
 }
@@ -465,12 +694,15 @@ async function launch(){
     catalog=await api('/api/catalog');
     roleNames=new Map(catalog.roles.map(x=>[x.id,x.label]));typeNames=new Map(catalog.types.map(x=>[x.id,x.label]));
     workspace=demo();
-    try{const saved=localStorage.getItem(storageKey);if(saved)workspace=parseSaved(saved);}
+    try{const saved=localStorage.getItem(storageKey);if(saved){workspace=parseSaved(saved);byId('storage-status').textContent='Сохранено в браузере';}selectedModel=localStorage.getItem(modelKey)||'';}
     catch{toast('Сохранённые данные прочитать не удалось. Открыт учебный пример.');}
-    byId('nav-compare').onclick=()=>showView('compare');byId('nav-people').onclick=()=>showView('people');
+    for(const view of sections)byId('nav-'+view).onclick=()=>navigate(view);
+    window.addEventListener('hashchange',()=>showView(location.hash.slice(1)));
     byId('stage-edit').onclick=stageEditor;byId('suggest').onclick=suggestionEditor;byId('add-person').onclick=()=>personEditor(null);
-    byId('dialog-close').onclick=()=>editor.close();
-    renderPeople();await refresh();
+    byId('add-project').onclick=()=>projectEditor(null);byId('match-button').onclick=matchProjects;
+    byId('model-settings').onclick=modelEditor;byId('dialog-close').onclick=()=>editor.close();
+    for(const tab of byId('detail-tabs').querySelectorAll('button'))tab.onclick=()=>{detailView=tab.dataset.detail;renderCards();};
+    renderPeople();renderProjects();showView(location.hash.slice(1));loadModels();await refresh();
   }catch(err){toast('Не удалось открыть модуль. Запустите локальный сервер и обновите страницу. '+err.message);}
 }
 launch();

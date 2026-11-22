@@ -14,10 +14,10 @@ from urllib.request import ProxyHandler, build_opener
 
 import engine
 import neural
-from selection import suggest
+import selection
 from language_model import LocalDiscussion, discussion_facts
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 APP_ID = "team-roles-socionics"
 ROOT = Path(__file__).resolve().parent
 STATIC_FILES = {
@@ -37,6 +37,9 @@ def analyze_request(data):
 
 
 def explain_request(data):
+    selected = data.get("model")
+    if selected is not None and (not isinstance(selected, str) or not (0 < len(selected) <= 255)):
+        raise ValueError("Укажите имя установленной модели из списка.")
     analysis = analyze_request(data)
     report = neural.explain(analysis)
     cards = report["insights"]
@@ -51,11 +54,11 @@ def explain_request(data):
     topic = TOPICS.get(lead["kind"], "Какая договорённость поможет команде на этом этапе?")
     facts = discussion_facts(analysis, role_labels, topic)
     try:
-        model, question = MODEL.question(facts)
+        model, question = MODEL.question(facts, selected)
         report["discussion"] = {"mode": "generated", "model": model, "question": question,
                                 "source_title": lead["title"], "note": "Сформулировано локально по фактам расчёта."}
     except (OSError, RuntimeError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as exc:
-        if isinstance(exc, RuntimeError) or isinstance(exc, TimeoutError):
+        if isinstance(exc, (RuntimeError, TimeoutError, ValueError)):
             note = str(exc)
         else:
             note = "Свободную формулировку получить не удалось."
@@ -120,6 +123,8 @@ class Handler(BaseHTTPRequestHandler):
         route = urlsplit(self.path).path
         if route == "/api/health":
             self.send_json(200, {"app": APP_ID, "version": VERSION})
+        elif route == "/api/models":
+            self.send_json(200, MODEL.model_status())
         elif route == "/api/catalog":
             self.send_json(200, engine.catalog())
         elif route in STATIC_FILES:
@@ -135,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_request():
             return
         route = urlsplit(self.path).path
-        if route not in {"/api/assess", "/api/analyze", "/api/explain", "/api/suggest"}:
+        if route not in {"/api/assess", "/api/analyze", "/api/explain", "/api/suggest", "/api/projects/match"}:
             self.send_json(404, {"error": "Метод не найден."})
             return
         if self.headers.get_content_type() != "application/json":
@@ -153,8 +158,10 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/assess":
                 result = engine.assess(data.get("role_scores", {}), data.get("axis_scores", {}))
             elif route == "/api/suggest":
-                result = suggest(data.get("required_roles", []), data.get("required_skills", []),
-                                 data.get("members", []), data.get("size"))
+                result = selection.suggest(data.get("required_roles", []), data.get("required_skills", []),
+                                          data.get("members", []), data.get("size"), data.get("fixed_members", []))
+            elif route == "/api/projects/match":
+                result = selection.match_projects(data.get("person_id"), data.get("members", []), data.get("projects", []))
             elif route == "/api/analyze":
                 result = analyze_request(data)
             elif EXPLANATION_SLOTS.acquire(blocking=False):

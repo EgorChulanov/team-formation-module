@@ -206,6 +206,7 @@ def _pair(left, right):
         "complementary_roles": [k for k, *_ in ROLE_ROWS if k in difference],
         "relation_id": None, "reverse_relation_id": None,
         "relation": None, "reverse_relation": None,
+        "signal": "unknown",
         "question": "Кто за какую задачу готов отвечать на ближайшем этапе?",
     }
     if left["type"] and right["type"]:
@@ -214,6 +215,36 @@ def _pair(left, right):
         reverse, reverse_label, _ = RELATION_ROWS[RELATION_MATRIX[j][i]]
         pair.update(relation_id=relation, relation=label, reverse_relation_id=reverse,
                     reverse_relation=reverse_label, question=question)
+        pair["signal"] = ("complement" if relation == "dual" else
+                          "discuss" if relation in ("conflict", "supervisor", "supervisee") else "possible")
+
+    different = ", ".join(ROLE_LABELS[r].lower() for r in pair["complementary_roles"])
+    shared = ", ".join(ROLE_LABELS[r].lower() for r in pair["shared_roles"])
+    if not left["roles"] or not right["roles"]:
+        strength = "Уточните роли обоих участников, чтобы увидеть, чем они могут дополнять друг друга."
+    elif different:
+        strength = "У пары есть разные заявленные роли: " + different + "."
+    else:
+        strength = "Для заявленных ролей есть взаимная подмена: " + shared + "."
+    if relation_note := {
+        "dual": " В модели соционики эти типы описаны как взаимодополняющие.",
+        "activation": " По справочнику эта пара относится к отношениям активации.",
+    }.get(pair["relation_id"]):
+        strength += relation_note
+    risk = {
+        "conflict": "По справочнику это конфликтное отношение. Полезно заранее выбрать способ разрешения разногласий.",
+        "supervisor": "Ревизия направлена от первого участника ко второму. Согласуйте границы и критерии обратной связи.",
+        "supervisee": "Ревизия направлена от второго участника к первому. Согласуйте границы и критерии обратной связи.",
+        "request_giver": "Первый участник передаёт запрос второму. Полезно вслух сверить ожидаемый результат.",
+        "request_receiver": "Второй участник передаёт запрос первому. Полезно вслух сверить ожидаемый результат.",
+    }.get(pair["relation_id"])
+    if risk is None and pair["signal"] == "unknown":
+        risk = "Без двух указанных социотипов интертипное отношение определить нельзя."
+    if shared:
+        overlap = "Для общих ролей договоритесь, кто отвечает за итог: " + shared + "."
+        risk = (risk + " " if risk else "") + overlap
+    pair["strength"] = strength
+    pair["risk"] = risk or "Проверьте на общей задаче, как участники передают результат друг другу."
     return pair
 
 

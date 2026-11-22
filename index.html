@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Состав команды</title>
   <link rel="stylesheet" href="style.css">
@@ -10,30 +10,49 @@
 </head>
 <body>
 <a class="skip" href="#main">К содержимому</a>
-<div class="app">
-  <aside class="sidebar">
-    <div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>Состав команды</div>
-    <nav aria-label="Разделы">
-      <button type="button" id="nav-compare" class="nav-item" aria-current="page"><span class="icon compare-icon" aria-hidden="true"></span>Сравнение</button>
-      <button type="button" id="nav-people" class="nav-item"><span class="icon people-icon" aria-hidden="true"></span>Участники <span id="nav-count" class="nav-count"></span></button>
+<header class="topbar">
+  <div class="top-inner">
+    <a href="#compare" class="brand" aria-label="Состав команды, на главную"><span aria-hidden="true" class="mark"><i></i><i></i><i></i></span><span>Состав команды</span></a>
+    <nav aria-label="Рабочее пространство">
+      <button type="button" class="nav-item" id="nav-compare" aria-current="page">Сравнение</button>
+      <button type="button" class="nav-item" id="nav-people">Участники <span class="nav-count" id="nav-count"></span></button>
+      <button type="button" class="nav-item" id="nav-projects">Поиск проекта</button>
     </nav>
-    <div class="storage"><i aria-hidden="true"></i><span id="storage-status">Локальное хранение</span></div>
-  </aside>
-  <main id="main" tabindex="-1">
-    <p id="notice" role="status" class="notice" hidden></p>
-    <section id="compare-view" aria-labelledby="compare-title">
-      <header class="page-head"><div><p class="eyebrow">Проектная команда</p><h1 id="compare-title">Сравнение составов</h1></div><div class="head-actions"><button class="btn" id="stage-edit" type="button">Настроить этап</button><button class="btn primary" id="suggest" type="button">Подобрать составы</button></div></header>
-      <section class="stage" aria-labelledby="stage-title"><div><p class="eyebrow">Этап проекта</p><h2 id="stage-title">Загрузка…</h2></div><div id="stage-facts"></div></section>
-      <div id="variants" class="variants" aria-live="off"></div>
+    <button type="button" id="model-settings" class="model-button"><i aria-hidden="true"></i>Модели</button>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+  <p id="notice" role="status" class="notice" hidden></p>
+  <section data-view="compare" id="compare-view" aria-labelledby="compare-title">
+    <header class="page-head"><div><h1 id="compare-title">Сравнение составов</h1><p>Кто закроет задачи этапа и что стоит обсудить до старта.</p></div><button class="btn primary plus" id="suggest" type="button">Подобрать составы</button></header>
+    <section class="stage" aria-labelledby="stage-title">
+      <div class="stage-info"><div class="stage-kicker"><span class="signal"></span>Текущий этап <span id="demo-label" hidden>Учебный пример</span></div>
+        <h2 id="stage-title">Загрузка…</h2><div id="stage-facts"></div>
+        <button class="stage-edit" type="button" id="stage-edit">Настроить этап <span aria-hidden="true">↗</span></button>
+      </div>
+      <div class="stage-map"><div class="map-content" id="stage-graph"></div></div>
     </section>
-    <section id="people-view" aria-labelledby="people-title" hidden>
-      <header class="page-head"><div><p class="eyebrow">Проектная команда</p><h1 id="people-title">Участники</h1></div><button class="btn primary" type="button" id="add-person">Добавить участника</button></header>
-      <p class="intro">В профиле сохраняются роли, которые человек готов взять, его навыки и результат определения социотипа.</p>
-      <div class="people" id="people"></div>
-    </section>
-  </main>
-</div>
+    <div class="comparison-nav" aria-label="Представление составов"><div class="segmented" id="detail-tabs">
+      <button type="button" data-detail="roles" aria-pressed="true">Роли и навыки</button>
+      <button type="button" data-detail="pairs" aria-pressed="false">Взаимодействие</button>
+      <button type="button" data-detail="ai" aria-pressed="false">Разбор с ИИ</button>
+    </div></div>
+    <div id="variants" class="variants"></div>
+  </section>
+  <section data-view="people" id="people-view" aria-labelledby="people-title" hidden>
+    <header class="page-head"><div><h1 id="people-title">Участники</h1><p>Роли Белбина, рабочие предпочтения, навыки и доступность команды.</p></div><button class="btn primary plus" id="add-person" type="button">Добавить участника</button></header>
+    <div id="people" class="people"></div>
+  </section>
+  <section data-view="projects" id="projects-view" aria-labelledby="projects-title" hidden>
+    <header class="page-head"><div><h1 id="projects-title">Поиск проекта</h1><p>Узнайте, в каком проекте пригодятся роли и навыки участника.</p></div><button class="btn primary plus" id="add-project" type="button">Добавить проект</button></header>
+    <section class="match-control" aria-label="Подбор для участника"><div id="match-profile"></div><button type="button" class="btn dark" id="match-button">Найти проекты</button></section>
+    <div id="match-results" aria-live="polite"></div>
+    <h2 class="section-title">Проекты для поиска</h2>
+    <div class="people" id="projects"></div>
+  </section>
+  <footer class="foot"><span>Состав команды</span><span id="storage-status">Локальное хранение</span></footer>
+</main>
 <dialog id="editor" aria-labelledby="dialog-title"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="close" type="button" id="dialog-close" aria-label="Закрыть">×</button></div><div id="dialog-body"></div></dialog>
-<noscript>Для редактирования профилей и сравнения составов включите JavaScript в браузере.</noscript>
+<noscript>Для работы с профилями и составами включите JavaScript в браузере.</noscript>
 </body>
 </html>

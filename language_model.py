@@ -55,10 +55,18 @@ def ollama_json(opener, url, route, body=None, timeout=3):
     req = Request(url + route, data=encoded, headers={"Content-Type": "application/json"})
     try:
         with opener.open(req, timeout=timeout) as response:
-            return json.loads(response.read(4 * 1024 * 1024))
+            result = json.loads(response.read(4 * 1024 * 1024))
+            if not isinstance(result, dict):
+                raise ValueError("Expected a JSON object.")
+            return result
     except HTTPError as exc:
+        exc.close()
         raise OllamaUnavailable(f"Ollama вернула HTTP {exc.code}. Проверьте модель и версию Ollama.") from exc
-    except (OSError, ValueError) as exc:
+    except TimeoutError as exc:
+        raise OllamaUnavailable("Ollama не успела ответить. Повторите запрос или выберите меньшую модель.") from exc
+    except ValueError as exc:
+        raise OllamaUnavailable("Ollama вернула некорректный ответ.") from exc
+    except OSError as exc:
         raise OllamaUnavailable("Ollama недоступна на локальном адресе. Запустите ollama serve.") from exc
 
 
@@ -70,29 +78,68 @@ def checked_question(answer):
     return text
 
 
-def ollama_question(opener, url, facts):
-    model = os.environ.get("TEAM_MODULE_OLLAMA_MODEL", "qwen3.5:4b").strip()
-    if not re.fullmatch(r"[\w./:-]{1,160}", model) or "cloud" in model.lower():
-        raise RuntimeError("Выберите установленную локальную модель Ollama.")
-    tag = model if ":" in model.rsplit("/", 1)[-1] else model + ":latest"
+def canonical_tag(name):
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+
+def installed_models(opener, url, requested=None):
+    """Only offer models whose local weights and text generation Ollama confirms."""
     listing = ollama_json(opener, url, "/api/tags")
-    entry = next((item for item in listing.get("models", []) if item.get("name") in {tag, model}), None)
-    if not entry:
-        raise OllamaUnavailable(f"В Ollama не установлена модель {model}. Загрузите её командой ollama pull.")
-    if entry.get("remote_model") or entry.get("remote_host"):
-        raise RuntimeError("Для генерации на этом компьютере нужны локальные веса Ollama.")
-    actual = entry["name"]
-    details = ollama_json(opener, url, "/api/show", {"model": actual}, timeout=8)
-    if details.get("remote_model") or details.get("remote_host") or not details.get("model_info"):
-        raise RuntimeError("Ollama не подтвердила локальные веса выбранной модели.")
+    models = {}
+    unreadable = 0
+    entries = listing.get("models")
+    if not isinstance(entries, list):
+        raise OllamaUnavailable("Ollama не вернула список установленных моделей.")
+    for item in entries:
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or item.get("remote_model") or item.get("remote_host"):
+            continue
+        if requested and canonical_tag(name) != canonical_tag(requested):
+            continue
+        try:
+            details = ollama_json(opener, url, "/api/show", {"model": name}, timeout=8)
+        except OllamaUnavailable:
+            if requested:
+                raise
+            unreadable += 1
+            continue
+        if (details.get("model_info") and not details.get("remote_model")
+                and not details.get("remote_host") and "completion" in details.get("capabilities", [])):
+            models[name] = details
+    return models, unreadable
+
+
+def preferred_model(models, selection=None):
+    preferred = canonical_tag(selection or "qwen3.5:4b")
+    for name in models:
+        if canonical_tag(name) == preferred:
+            return name
+    return "" if selection else min(models, default="")
+
+
+def ollama_question(opener, url, facts, requested=None):
+    selection = requested or os.environ.get("TEAM_MODULE_OLLAMA_MODEL", "").strip()
+    models, _ = installed_models(opener, url, selection)
+    if not models:
+        if selection:
+            raise OllamaUnavailable(f"Модель {selection} недоступна для локальной генерации. Обновите список моделей.")
+        raise OllamaUnavailable("В Ollama нет установленной локальной текстовой модели. Загрузите модель через ollama pull.")
+    actual = preferred_model(models, selection)
+    details = models[actual]
     body = {"model": actual, "stream": False, "keep_alive": "2m",
             "options": {"num_ctx": 2048, "num_predict": 128, "temperature": 0.25},
             "messages": [{"role": "system", "content": SYSTEM_PROMPT},
                          {"role": "user", "content": json.dumps(facts, ensure_ascii=False)}]}
+    levels = details.get("thinking", {}).get("values", [])
     if "thinking" in details.get("capabilities", []):
-        body["think"] = False
+        if not levels or False in levels:
+            body["think"] = False
+        else:
+            body["think"] = levels[0]
+            body["options"]["num_predict"] = 768
     reply = ollama_json(opener, url, "/api/chat", body, timeout=120)
-    if reply.get("remote_model") or reply.get("remote_host") or not reply.get("done"):
+    if (reply.get("remote_model") or reply.get("remote_host") or not reply.get("done")
+            or canonical_tag(str(reply.get("model", ""))) != canonical_tag(actual)):
         raise RuntimeError("Ollama не подтвердила завершённый локальный ответ.")
     return f"Ollama / {actual}", checked_question(reply.get("message", {}).get("content"))
 
@@ -220,23 +267,65 @@ class LocalDiscussion:
             time.sleep(0.25)
         raise TimeoutError("Модель не успела загрузиться.")
 
-    def question(self, facts):
+    def schedule_cleanup(self):
+        if self.timer:
+            self.timer.cancel()
+        timer = threading.Timer(150, self.expire)
+        timer.daemon = True
+        self.timer = timer
+        timer.start()
+
+    def expire(self):
+        with self.lock:
+            if self.timer is threading.current_thread():
+                self.stop_worker()
+
+    def model_status(self):
+        mode = os.environ.get("TEAM_MODULE_LLM", "auto").strip().lower() or "auto"
+        status = {"available": False, "models": [], "default_model": "", "note": ""}
+        if mode not in {"auto", "ollama"}:
+            status["note"] = "Выбор Ollama отключён в настройках запуска (TEAM_MODULE_LLM)."
+            return status
+        with self.lock:
+            try:
+                models, unreadable = installed_models(self.opener, self.ollama_endpoint())
+                status["available"] = True
+                status["models"] = sorted(models)
+                configured = os.environ.get("TEAM_MODULE_OLLAMA_MODEL", "").strip()
+                status["default_model"] = preferred_model(models, configured)
+                if mode == "auto" and os.environ.get("TEAM_MODULE_GGUF"):
+                    status["default_model"] = ""
+                if unreadable:
+                    status["note"] = "Ollama не вернула сведения о некоторых моделях. Обновите список."
+                elif not models:
+                    status["note"] = "Нет локальных текстовых моделей. Загрузите модель командой ollama pull."
+                elif configured and not preferred_model(models, configured):
+                    status["note"] = "Заданная при запуске модель отсутствует. Выберите установленную вручную."
+            except (OSError, RuntimeError, ValueError) as exc:
+                status["note"] = str(exc)
+            finally:
+                self.schedule_cleanup()
+        return status
+
+    def question(self, facts, requested=None):
         mode = os.environ.get("TEAM_MODULE_LLM", "auto").strip().lower() or "auto"
         if mode == "off":
             raise RuntimeError("Генерация вопросов отключена в настройках запуска.")
         if mode not in {"auto", "ollama", "gguf"}:
             raise RuntimeError("Выберите auto, ollama, gguf или off в TEAM_MODULE_LLM.")
+        if requested and mode == "gguf":
+            raise RuntimeError("В настройках запуска выбран GGUF. Разрешите Ollama в TEAM_MODULE_LLM.")
         if not self.lock.acquire(timeout=90):
             raise RuntimeError("Языковая модель сейчас занята.")
         try:
             if self.timer:
                 self.timer.cancel()
             fallback_note = ""
-            if mode == "ollama" or (mode == "auto" and not os.environ.get("TEAM_MODULE_GGUF")):
+            if requested or mode == "ollama" or (mode == "auto" and not os.environ.get("TEAM_MODULE_GGUF")):
                 try:
-                    return ollama_question(self.opener, self.ollama_endpoint(), facts)
+                    return ollama_question(self.opener, self.ollama_endpoint(), facts, requested)
                 except OllamaUnavailable as exc:
-                    if mode == "ollama":
+                    if requested or mode == "ollama":
                         raise
                     fallback_note = str(exc)
             executable, path, label = discover_runtime()
@@ -249,13 +338,8 @@ class LocalDiscussion:
                              {"role": "user", "content": json.dumps(facts, ensure_ascii=False)}],
             }, timeout=75)
             return label, checked_question(result["choices"][0]["message"]["content"])
-        except Exception:
-            self.stop_worker()
-            raise
         finally:
-            self.timer = threading.Timer(150, self.close)
-            self.timer.daemon = True
-            self.timer.start()
+            self.schedule_cleanup()
             self.lock.release()
 
 
